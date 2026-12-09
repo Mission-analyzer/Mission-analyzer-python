@@ -1,0 +1,229 @@
+# cruza_t2.parm -- параметры SITL для модели Heewing T2 Cruza (пенолёт Круза), ArduPlane SITL 4.8.0-dev (9165d224)
+# Запуск: --model plane:cruza_t2.json --defaults cruza_t2.parm -w ; старт броском с руки -- scripts/cruza_launch.lua.
+# Настройки автопилота -- из дампа параметров в логах реального борта (ArduPlane V4.5.7, 00000004.BIN и 00000006.BIN).
+# НЕ перенесено (аппаратное, сломало бы SITL): порты, калибровки INS/компаса/RC, ARSPD_TYPE (в SITL свой датчик
+# трубки Пито), EK3/AHRS, функции и границы серв реального борта (в SITL каналы стандартные, см. ниже).
+
+# --- база SITL для самолёта (Tools/autotest/models/plane.parm) ---
+BATT_MONITOR	4
+LOG_BITMASK	65535
+LAND_PITCH_DEG	1.00
+LAND_FLARE_SEC	3
+LAND_DISARMDELAY	3
+ARSPD_USE	1
+KFF_RDDRMIX	0.5
+RC1_MAX	2000
+RC1_MIN	1000
+RC1_TRIM	1500
+RC2_MAX	2000
+RC2_MIN	1000
+RC2_TRIM	1500
+RC3_MAX	2000
+RC3_MIN	1000
+RC3_TRIM	1000
+RC4_MAX	2000
+RC4_MIN	1000
+RC4_TRIM	1500
+RC5_MAX	2000
+RC5_MIN	1000
+RC5_TRIM	1500
+RC6_MAX	2000
+RC6_MIN	1000
+RC6_TRIM	1500
+RC7_MAX	2000
+RC7_MIN	1000
+RC7_TRIM	1500
+RC8_MAX	2000
+RC8_MIN	1000
+RC8_TRIM	1500
+FLTMODE1	10
+FLTMODE2	11
+FLTMODE3	12
+FLTMODE4	5
+FLTMODE5	2
+FLTMODE6	0
+FLTMODE_CH	8
+ACRO_LOCKING	1
+INS_ACCOFFS_X	0.001
+INS_ACCOFFS_Y	0.001
+INS_ACCOFFS_Z	0.001
+INS_ACCSCAL_X	1.001
+INS_ACCSCAL_Y	1.001
+INS_ACCSCAL_Z	1.001
+INS_ACC2OFFS_X	0.001
+INS_ACC2OFFS_Y	0.001
+INS_ACC2OFFS_Z	0.001
+INS_ACC2SCAL_X	1.001
+INS_ACC2SCAL_Y	1.001
+INS_ACC2SCAL_Z	1.001
+INS_GYR_CAL	0
+
+# --- Скорости (реальные) ---
+AIRSPEED_MIN	9
+AIRSPEED_CRUISE	15
+AIRSPEED_MAX	30
+SCALING_SPEED	15
+ARSPD_USE	1
+
+# --- Газ. В SITL тяга не зависит от скорости и её максимум привязан к весу (~1,43 W), поэтому диапазон газа сжат
+# выходом SERVO3_MIN/SERVO3_MAX. Подогнано по логам: 50% газа -> 19 м/с, 58% -> 21-22 м/с, 95% -> 33 м/с в горизонте,
+# без газа снижение ~4 м/с на 19 м/с. SERVO3_MIN ниже 1000: на малом газе SITL даёт отрицательную тягу -- это
+# сопротивление двух незастопоренных винтов 8", которое видно в логах при планировании. ---
+TRIM_THROTTLE	45
+THR_MIN	0
+THR_MAX	100
+THR_SLEWRATE	100
+SERVO3_FUNCTION	70
+SERVO3_MIN	936
+SERVO3_MAX	1216
+SERVO3_TRIM	936
+
+# --- Рули. SITL ждёт стандартную раскладку: 1 элероны, 2 руль высоты, 3 газ, 4 руль направления
+# (на реальном борту: 1 газ, 3 руль высоты, 4 руль направления, 5 элероны). Хвост обычный, без микширования. ---
+SERVO1_FUNCTION	4
+SERVO1_MIN	1000
+SERVO1_MAX	2000
+SERVO1_TRIM	1500
+SERVO1_REVERSED	0
+SERVO2_FUNCTION	19
+SERVO2_MIN	1000
+SERVO2_MAX	2000
+SERVO2_TRIM	1500
+SERVO2_REVERSED	0
+SERVO4_FUNCTION	21
+SERVO4_MIN	1000
+SERVO4_MAX	2000
+SERVO4_TRIM	1500
+SERVO4_REVERSED	0
+SERVO5_FUNCTION	0
+
+# --- Старт броском с руки (scripts/cruza_launch.lua): в AUTO сразу после ARM, в остальных режимах -- когда газ
+# поднят выше половины. Скрипт ставит борт на 2 м над точкой старта со скоростью 14 м/с по курсу и носом вверх 10°:
+# бросок плюс поток от винтов, которого модель не знает (тяга SITL не растёт на малой скорости, и с 10 м/с борт
+# просел бы на ~5 м). Метод -- как у XX-1 (официальный пример ArduPilot sim_arming_pos.lua): EKF3 выключен, AHRS
+# берёт состояние симулятора, иначе фильтр навигации видит скачок позиции и скорости. ---
+SCR_ENABLE	1
+AHRS_EKF_TYPE	10
+EK3_ENABLE	0
+EK2_ENABLE	0
+
+# --- Батарея (реальная: 6S 8000 мАч) ---
+BATT_CAPACITY	8000
+SIM_BATT_VOLTAGE	25.2
+SIM_BATT_CAP_AH	8
+
+# --- Лимиты (реальные) ---
+ROLL_LIMIT_DEG	45
+PTCH_LIM_MAX_DEG	25
+PTCH_LIM_MIN_DEG	-25
+PTCH_TRIM_DEG	0
+STALL_PREVENTION	1
+STAB_PITCH_DOWN	2
+KFF_RDDRMIX	0.5
+
+# --- Взлёт (реальные) ---
+TKOFF_ACCEL_CNT	1
+TKOFF_ALT	50
+TKOFF_DIST	200
+TKOFF_FLAP_PCNT	0
+TKOFF_GND_PITCH	5
+TKOFF_LVL_ALT	5
+TKOFF_LVL_PITCH	15
+TKOFF_PLIM_SEC	2
+TKOFF_ROTATE_SPD	0
+TKOFF_TDRAG_ELEV	0
+TKOFF_TDRAG_SPD1	0
+TKOFF_THR_DELAY	2
+TKOFF_THR_MAX	80
+TKOFF_THR_MAX_T	4
+TKOFF_THR_MINACC	0
+TKOFF_THR_MINSPD	2
+TKOFF_THR_SLEW	0
+TKOFF_TIMEOUT	0
+
+# --- Навигация (реальные) ---
+NAVL1_DAMPING	0.75
+NAVL1_LIM_BANK	0
+NAVL1_PERIOD	17
+NAVL1_XTRACK_I	0.02
+RTL_ALTITUDE	50
+RTL_RADIUS	100
+WP_LOITER_RAD	60
+WP_MAX_RADIUS	0
+WP_RADIUS	50
+
+# --- TECS (реальные) ---
+TECS_APPR_SMAX	0
+TECS_CLMB_MAX	5
+TECS_FLARE_HGT	1
+TECS_HDEM_TCONST	3
+TECS_HGT_OMEGA	3
+TECS_INTEG_GAIN	0.3
+TECS_LAND_ARSPD	-1
+TECS_LAND_DAMP	0.5
+TECS_LAND_IGAIN	0
+TECS_LAND_PDAMP	0
+TECS_LAND_PMAX	10
+TECS_LAND_SINK	0.25
+TECS_LAND_SPDWGT	-1
+TECS_LAND_SRC	0
+TECS_LAND_TCONST	2
+TECS_LAND_TDAMP	0
+TECS_LAND_THR	-1
+TECS_OPTIONS	0
+TECS_PITCH_MAX	15
+TECS_PITCH_MIN	0
+TECS_PTCH_DAMP	0.3
+TECS_PTCH_FF_K	0
+TECS_PTCH_FF_V0	12
+TECS_RLL2THR	10
+TECS_SINK_MAX	5
+TECS_SINK_MIN	2
+TECS_SPDWEIGHT	1
+TECS_SPD_OMEGA	2
+TECS_SYNAIRSPEED	0
+TECS_THR_DAMP	0.5
+TECS_TIME_CONST	5
+TECS_TKOFF_IGAIN	0
+TECS_VERT_ACC	7
+
+# --- Регуляторы крена/тангажа/рыскания (реальные). Управляющая сила рулей в cruza_t2.json выведена из
+# RLL_RATE_FF = PTCH_RATE_FF = 0.345 при SCALING_SPEED 15. ---
+PTCH2SRV_RLL	1
+PTCH2SRV_RMAX_DN	0
+PTCH2SRV_RMAX_UP	0
+PTCH2SRV_TCONST	0.5
+PTCH_RATE_D	0
+PTCH_RATE_D_FF	0
+PTCH_RATE_FF	0.345
+PTCH_RATE_FLTD	12
+PTCH_RATE_FLTE	0
+PTCH_RATE_FLTT	3
+PTCH_RATE_I	0.15
+PTCH_RATE_IMAX	0.666
+PTCH_RATE_NEF	0
+PTCH_RATE_NTF	0
+PTCH_RATE_P	0.04
+PTCH_RATE_PDMX	0
+PTCH_RATE_SMAX	150
+RLL2SRV_RMAX	0
+RLL2SRV_TCONST	0.5
+RLL_RATE_D	0
+RLL_RATE_D_FF	0
+RLL_RATE_FF	0.345
+RLL_RATE_FLTD	12
+RLL_RATE_FLTE	0
+RLL_RATE_FLTT	3
+RLL_RATE_I	0.15
+RLL_RATE_IMAX	0.666
+RLL_RATE_NEF	0
+RLL_RATE_NTF	0
+RLL_RATE_P	0.08
+RLL_RATE_PDMX	0
+RLL_RATE_SMAX	150
+YAW2SRV_DAMP	0
+YAW2SRV_IMAX	1500
+YAW2SRV_INT	0
+YAW2SRV_RLL	1
+YAW2SRV_SLIP	0
+YAW_RATE_ENABLE	0
