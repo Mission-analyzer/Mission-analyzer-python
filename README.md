@@ -9,6 +9,8 @@ simulator** — with a nose camera, HUD, terrain, forest, buildings, power lines
 the real aircraft leaves the ground. Everything runs offline from a USB stick once the map data for the area has been
 collected.
 
+> ⭐ If you find Mission Analyzer useful, consider **giving it a star** — it helps other ArduPilot users find the project.
+
 ## What it does
 
 ### Mission analysis
