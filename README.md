@@ -145,12 +145,13 @@ You don't need Python to use the program — a portable Windows build is publish
 **Tested on:** a laptop with an **NVIDIA GeForce RTX 4050 Laptop GPU** (OpenGL 3.3, driver 581.86) — the camera
 runs at full resolution (1280×1024) at about 28 frames per second.
 
-The build is large, so it is published as **one 7-Zip archive split into three parts**:
+The build is large, so it is published as **one 7-Zip archive split into four parts**:
 
 ```
 MissionAnalyzerV115.7z.001
 MissionAnalyzerV115.7z.002
 MissionAnalyzerV115.7z.003
+MissionAnalyzerV115.7z.004
 ```
 
 These are not three separate archives — they are three pieces of one archive. All three are needed.
