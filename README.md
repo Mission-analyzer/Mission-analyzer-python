@@ -1,6 +1,6 @@
 # Mission Analyzer
 
-> **README revision 2026-12-16** · latest published release: **Mission Analyzer 1.1.5** — see
+> **README revision 2026-12-19** · latest published release: **Mission Analyzer 1.1.7** — see
 > [Releases](https://github.com/Mission-analyzer/Mission-analyzer-python/releases)
 
 A Windows desktop application for preparing ArduPilot / Mission Planner fixed-wing missions (`.waypoints`, QGC WPL 110):
@@ -10,8 +10,8 @@ the real aircraft leaves the ground. Everything runs offline from a USB stick on
 collected.
 
 > ⭐ If you find Mission Analyzer useful, consider **giving it a star** — it helps other ArduPilot users find the project.
->
-> <img width="1920" height="1021" alt="Знімок екрана 2026-12-19 072225" src="https://github.com/user-attachments/assets/0414f755-190d-450d-82c5-d3a42bf45b5d" />
+
+<img width="1920" height="1021" alt="Mission Analyzer 1.1.7 — simulation page: nose camera with HUD and the mission map" src="https://github.com/user-attachments/assets/0414f755-190d-450d-82c5-d3a42bf45b5d" />
 
 
 ## What it does
@@ -151,23 +151,23 @@ runs at full resolution (1280×1024) at about 28 frames per second.
 The build is large, so it is published as **one 7-Zip archive split into four parts**:
 
 ```
-MissionAnalyzerV115.7z.001
-MissionAnalyzerV115.7z.002
-MissionAnalyzerV115.7z.003
-MissionAnalyzerV115.7z.004
+MissionAnalyzerV117.7z.001
+MissionAnalyzerV117.7z.002
+MissionAnalyzerV117.7z.003
+MissionAnalyzerV117.7z.004
 ```
 
-These are not three separate archives — they are three pieces of one archive. All three are needed.
+These are not four separate archives — they are four pieces of one archive. All four are needed.
 
 ### How to unpack
 
-1. **Download all three files into the same folder.** Do not rename them: the names must stay exactly as above,
+1. **Download all four files into the same folder.** Do not rename them: the names must stay exactly as above,
    only the number at the end differs.
 2. **Install 7-Zip** if you don't have it — it is free: [7-zip.org](https://www.7-zip.org/). The archiver built
    into Windows and some other archivers may fail on split archives; use 7-Zip.
-3. **Right-click `MissionAnalyzerV115.7z.001`** (the first part, `.001`) → **7-Zip** → **Extract to
-   "MissionAnalyzerV115\"**. 7-Zip finds `.002` and `.003` by itself.
-4. Wait until it finishes, open the new `MissionAnalyzerV115` folder and run the `.exe` inside it.
+3. **Right-click `MissionAnalyzerV117.7z.001`** (the first part, `.001`) → **7-Zip** → **Extract to
+   "MissionAnalyzerV117\"**. 7-Zip finds `.002`, `.003` and `.004` by itself.
+4. Wait until it finishes, open the new `MissionAnalyzerV117` folder and run the `.exe` inside it.
 
 The program is portable: the folder can be placed anywhere, a USB stick works fine. Settings and map data are kept
 next to the `.exe`.
@@ -176,9 +176,9 @@ next to the `.exe`.
 
 | What you see | What to do |
 |---|---|
-| "Unexpected end of archive", "Can not open the file as archive", "There are some data after the end of the payload data" | One of the parts is missing or did not download completely. Check that all three files are in the same folder and that each one is the same size as on the Releases page; download the incomplete one again. |
+| "Unexpected end of archive", "Can not open the file as archive", "There are some data after the end of the payload data" | One of the parts is missing or did not download completely. Check that all four files are in the same folder and that each one is the same size as on the Releases page; download the incomplete one again. |
 | "Missing volume" / "Unavailable data" | A part is missing or was renamed (for example the browser added `(1)` to the name). Rename it back exactly as listed above. |
-| You opened `.002` or `.003` and nothing happens | Always start from the **first** part, `.001`. |
+| You opened `.002`, `.003` or `.004` and nothing happens | Always start from the **first** part, `.001`. |
 | Windows' own "Extract all" does not work or offers nothing | Install 7-Zip (step 2) and use it instead. |
 | "Path too long" or errors on files deep inside folders | Extract to a short path, for example `C:\MA` or the root of the USB stick, then move the folder if you need. |
 | The antivirus removes or blocks the `.exe` | Restore it from quarantine and add the folder to exceptions. The program is not signed with a commercial certificate (see below). |
