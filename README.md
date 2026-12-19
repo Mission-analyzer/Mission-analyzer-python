@@ -187,19 +187,6 @@ next to the `.exe`.
 certificate, so on first launch you'll see **"Windows protected your PC"** (SmartScreen). Click **"More info"**, then
 **"Run anyway"**. The entire source is in this repository if you want to check it.
 
-## Running from source
-
-Windows, **Python 3.11+** (developed on 3.14).
-
-```
-pip install -r requirements.txt
-python main.py
-```
-
-The core (mission table, analysis, charts, maps) needs only the standard library; the packages in
-`requirements.txt` enable the rest — PDF reports, MAVLink, the simulator, GPU rendering, video export and the forest
-map. Without an optional package the related feature is simply unavailable; the program still starts.
-
 ## Map data and offline use
 
 All map data is downloaded once and stored next to the program; after that the program works without internet.
