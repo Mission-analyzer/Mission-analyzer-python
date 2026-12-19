@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import threading
+import time
 from collections import OrderedDict
 from typing import (Callable, Dict, List, Optional, Sequence, Tuple)
 from .common import (DEFAULT_MARGIN_KM, cell_bbox, route_cells)
@@ -33,7 +34,9 @@ CANOPY_MIN_M = 5.0              # ниже -- не лес
 CANOPY_TILE_DEG = 3
 
 
-CANOPY_URL = "https://libdrive.ethz.ch/index.php/s/cO8or7iOe5dT2Rt/download?path=%2F3deg_cogs&files={name}"
+# 04.12.2026: старая ссылка (index.php/s/.../download?path=...&files=...) отдаёт страницу вместо файла -- сервер ETH
+# перевёл раздачу на WebDAV; прямой путь к файлу -- ниже (проверено: N45E036 -- image/tiff, заголовок TIFF)
+CANOPY_URL = "https://libdrive.ethz.ch/public.php/dav/files/cO8or7iOe5dT2Rt/3deg_cogs/{name}"
 
 
 CANOPY_CACHE_MB = 128           # распакованные блоки в памяти на тайл (в тайлах ETH блок 1024 x 1024 = 1 МБ, чтение ~0.1 с)
@@ -47,10 +50,11 @@ def canopy_tile_name(lat: float, lon: float) -> str:
             f"{'E' if lo0 >= 0 else 'W'}{abs(lo0):03d}_Map.tif")
 
 
-def canopy_tiles_for_route(route_points: Sequence[Tuple[float, float]], margin_km: float = DEFAULT_MARGIN_KM) -> List[str]:
+def canopy_tiles_for_route(route_points: Sequence[Tuple[float, float]], margin_km: float = DEFAULT_MARGIN_KM,
+        limit=None) -> List[str]:
     """Имена тайлов ETH, покрывающих коридор маршрута (ближние к старту -- первыми)."""
     names: List[str] = []
-    for i, j in route_cells(route_points, margin_km):
+    for i, j in route_cells(route_points, margin_km, limit=limit):   # limit -- дальность полёта от дома
         s, w, n, e = cell_bbox(i, j)
         for la in (s, n - 1e-9):
             for lo in (w, e - 1e-9):
@@ -135,6 +139,16 @@ class _CanopyTile:
                     self.cached_bytes -= old.nbytes
         return b
 
+    def ready(self, lat: float, lon: float, level: int = 0) -> bool:
+        """Блок с точкой уже в памяти (или точка вне растра -- читать нечего): sample не пойдёт на диск."""
+        _pg, w, h, bw, bh, nbx, sx, sy = self.levels[level]
+        r = int(math.floor((self.lat0 - lat) / sy))
+        c = int(math.floor((lon - self.lon0) / sx))
+        if not (0 <= r < h and 0 <= c < w):
+            return True
+        with self.lock:
+            return (level, (r // bh) * nbx + (c // bw)) in self.blocks
+
     def sample(self, lat, lon, level: int = 0):
         """Высоты крон (м, float) в точках этого тайла; вне тайла или «нет данных» -- 0."""
         import numpy as np
@@ -173,9 +187,24 @@ class CanopyMap:
             for nm in ([name] if name else [k for k, v in self._tiles.items() if v is None]):
                 self._tiles.pop(nm, None)
                 self.errors.pop(nm, None)
+            has = self.__dict__.get("_has", {})                       # докачан -- проверить диск сразу
+            for nm in ([name] if name else [k for k, v in has.items() if v is not True]):
+                has.pop(nm, None)
+
+    HAS_RECHECK_S = 5.0                                          # нет файла -- проверять диск не чаще
 
     def has(self, name: str) -> bool:
-        return os.path.isfile(os.path.join(self.dir, name))
+        """Тайл лежит в папке. Камера спрашивает это несколько раз в секунду из главного потока, а диск бывает занят
+        (пишутся тайлы подложки) -- тогда каждая проверка ждёт до секунды. Поэтому: найденный файл запоминается (в полёте
+        он не исчезает), отсутствующий перепроверяется раз в HAS_RECHECK_S."""
+        cache = self.__dict__.setdefault("_has", {})
+        hit = cache.get(name)
+        now = time.monotonic()
+        if hit is True or (hit is not None and now - hit < self.HAS_RECHECK_S):
+            return hit is True
+        ok = os.path.isfile(os.path.join(self.dir, name))
+        cache[name] = True if ok else now
+        return ok
 
     def _tile(self, name: str) -> Optional[_CanopyTile]:
         with self._lock:
@@ -210,6 +239,32 @@ class CanopyMap:
             finally:
                 self._prefetching = False
         threading.Thread(target=work, daemon=True).start()
+
+    def canopy_nowait(self, lat: float, lon: float) -> Optional[float]:
+        """Высота крон в точке (полное разрешение), только если блок уже в памяти; иначе -- чтение в фоне и None (14.12.2026:
+        такт симуляции ждал чтения блока 125-205 мс). Тайла нет в папке -- 0."""
+        name = canopy_tile_name(lat, lon)
+        with self._lock:
+            known = name in self._tiles
+            tile = self._tiles.get(name)
+        if known and tile is None:
+            return 0.0
+        if known and tile.ready(lat, lon):
+            return float(self.canopy(lat, lon))
+        busy = self.__dict__.setdefault("_nowait_busy", set())
+        key = (name, round(lat, 3), round(lon, 3))
+        if key not in busy and len(busy) < 2:
+            busy.add(key)
+
+            def work():
+                try:
+                    self.canopy(lat, lon)
+                except Exception:
+                    pass
+                finally:
+                    busy.discard(key)
+            threading.Thread(target=work, daemon=True).start()
+        return None
 
     def canopy(self, lat, lon, res_m: Optional[float] = None):
         """Высота крон (м): CANOPY_MIN_M и выше -- лес, ниже -- 0. Числа или массивы numpy. res_m -- нужная детальность

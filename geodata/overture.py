@@ -178,6 +178,9 @@ def _wkb_outer_ring(b: bytes):
     return [(la, lo) for lo, la in polys[0][0]]
 
 
+TABLE_CHUNK = 5000        # строк таблицы Overture за один перевод в объекты Python (между кусками -- время другим потокам)
+
+
 class OvertureReader:
     """Один тип выпуска Overture (тема/тип): каталог STAC с рамками файлов (кэш 30 дней) и чтение таблицы по рамке."""
 
@@ -246,7 +249,10 @@ class OvertureReader:
             flt = flt & extra
         d = ds.dataset(pick, filesystem=self._fs(), format="parquet")
         cols = [c for c in columns if c in d.schema.names]
-        return d.to_table(filter=flt, columns=cols).to_pylist()
+        out = []                                                     # кусками: перевод в объекты Python держит GIL, целой
+        for b in d.to_table(filter=flt, columns=cols).to_batches(max_chunksize=TABLE_CHUNK):   # таблицей -- до секунды
+            out.extend(b.to_pylist())                                # (окно и телеметрия стояли, 18.12.2026)
+        return out
 
 
 def bridge_name_lines(rows, lang: str = "uk"):
@@ -314,6 +320,25 @@ def foot_bridge_ways(rows):
             out.append({"type": "way", "id": f"ovt_f{len(out)}",
                         "tags": {"footbridge": "yes", "bridge": "yes", "width": str(widths[0] if widths else FOOT_BRIDGE_W_M)},
                         "geometry": [{"lat": la, "lon": lo} for lo, la in part]})
+    return out
+
+
+def steps_ways(rows):
+    """Лестницы (класс steps) -> элементы way: tags highway=steps, width. Лестницы к пешеходным переходам (04.12): из данных,
+    а где их нет -- стандартные (geodata.bridges.stairs_for)."""
+    out = []
+    for r in rows:
+        if r.get("class") != "steps" or not r.get("geometry"):
+            continue
+        pts = _wkb_line(r["geometry"])
+        if not pts or len(pts) < 2:
+            continue
+        widths = [w for _a, _c, w in _rule_ranges(r.get("width_rules")) if w]
+        tags = {"highway": "steps"}
+        if widths:
+            tags["width"] = str(widths[0])
+        out.append({"type": "way", "id": f"ovt_s{len(out)}", "tags": tags,
+                    "geometry": [{"lat": la, "lon": lo} for lo, la in pts]})
     return out
 
 

@@ -6,8 +6,9 @@
     моста (эстакада ~33 м, длинный мост ~55 м, очень длинный ~63 м);
   * КОНСТРУКЦИЯ -- для мостов из справочника: вантовый (пилон и ванты «арфой» или «веером»), арочный (арка над главным
     пролётом с подвесками), ферма. Без справочника -- балочный мост на опорах.
-Справочник: CATALOG ниже (открытые данные, у каждой записи источник) + необязательный bridges.json рядом с программой
-(записи с тем же "name" заменяют встроенные; так поправляются место пилона, пролёты, высоты -- без кода).
+Справочник один (05.12.2026): geodata/bridges.json (открытые данные, у каждой записи источник; там же имена мостов с
+кнопки «Перейменувати»). Прежний bridges.json рядом с программой переносится в него при первом старте (migrate_personal)
+и становится bridges.json.merged.bak.
 
 Описание считается на вкладке «Карта» вместе с моделью земли (ground_model) и читается камерой и проверкой удара; без
 модели -- тем же кодом на лету. Конструкции отдаются одинаково для обоих: список «балок» (отрезок, радиус, часть) --
@@ -20,19 +21,201 @@ import os
 import time
 from typing import List, Optional, Sequence
 
-# встроенный справочник: известные мосты. spans -- пролёты по порядку от конца spans_from (м); pylon_at -- номер опоры
-# (0 -- первый берег, 1 -- между 1-м и 2-м пролётом, ...); height_m -- высота пилона над землёй; clearance_m -- просвет
-# над водой в главном пролёте; rise_m -- подъём арки над настилом. Все куски моста в radius_m от точки -- одна конструкция.
-CATALOG: List[dict] = [
-    {"name": "Південний міст (Київ)", "lat": 50.39481, "lon": 30.58814, "radius_m": 700, "min_piece_m": 300,
-     "type": "cable_stayed", "spans_from": "west",
-     "spans": [80.5, 90.0, 271.0, 63.0, 60.0, 58.7, 79.0, 79.0, 79.0, 79.0, 79.0, 79.0, 79.0, 50.5],
-     "pylon_at": 2, "height_m": 135.0, "pylon_form": "double", "cables": "harp", "cable_n": 11, "width_m": 41.5,
-     "source": "structurae.net (Dnepr River South Bridge): пролёты, пилон 135 м, ширина 41.5 м; сторона пилона -- оценка"},
-    {"name": "Кримський міст (арка)", "lat": 45.30861, "lon": 36.50611, "radius_m": 600, "min_piece_m": 150,
-     "type": "arch", "main_span_m": 227.0, "clearance_m": 35.0, "rise_m": 45.0,
-     "source": "Wikipedia (Crimean Bridge): наибольший пролёт 227 м, просвет 35 м, координаты; подъём арки -- оценка"},
-]
+# справочник: известные мосты (geodata/bridges_<страна>.json). spans -- пролёты по порядку от конца spans_from (м); pylon_at --
+# номер опоры (0 -- первый берег, 1 -- между 1-м и 2-м пролётом, ...); height_m -- высота пилона над землёй; clearance_m --
+# просвет над водой в главном пролёте; rise_m -- подъём арки над настилом. Все куски моста в radius_m от точки -- одна
+# конструкция (арка/ферма -- над каждым куском своя; together: true -- одна на все куски, по ширине width_m).
+# Записи только с name и bridge_id -- имена мостов.
+# 09.12.2026: справочник -- по странам, bridges_<код ISO 3166>.json (ua, by, pl, ru...); читаются все, сводятся в один.
+# 10.12.2026: формат -- GeoJSON (bridges_<код>.geojson): FeatureCollection, точка [долгота, широта], свойства с именами
+# OSM там, где смысл совпадает (name, bridge:structure, width, source), остальные -- наши, с префиксом ma: (как у
+# аэродромов). Внутри программы записи -- прежние словари (_from_feature / _to_feature). Старый bridges_<код>.json
+# переводится один раз сам, файл -> bridges_<код>.json.bak.
+CATALOG_PREFIX = "bridges_"
+CATALOG_EXT = ".geojson"
+CATALOG_FILE = "bridges_ua.geojson"   # страна по умолчанию: сюда -- новые записи (имена мостов с «Перейменувати»)
+_OSM_STRUCT = {"cable_stayed": "cable-stayed", "arch": "arch", "suspension": "suspension", "truss": "truss",
+               "beam": "beam"}
+_PROPS = (("name", "name"), ("type", "bridge:structure"), ("width_m", "width"), ("source", "source"),
+          ("spans", "ma:spans"), ("spans_from", "ma:spans_from"), ("pylon_at", "ma:pylon_at"),
+          ("height_m", "ma:pylon_height"), ("pylon_form", "ma:pylon_form"), ("cables", "ma:cables"),
+          ("cable_n", "ma:cable_n"), ("main_span_m", "ma:main_span"), ("clearance_m", "ma:clearance"),
+          ("rise_m", "ma:rise"), ("radius_m", "ma:radius"), ("min_piece_m", "ma:min_piece"), ("together", "ma:together"),
+          ("bridge_id", "ma:bridge_id"))
+
+
+def _to_feature(e: dict) -> dict:
+    """Запись справочника (внутренний словарь) -> Feature GeoJSON."""
+    props, known = {}, {k for k, _p in _PROPS} | {"lat", "lon"}
+    for k, p in _PROPS:
+        if k in e:
+            v = e[k]
+            if k == "type":
+                v = _OSM_STRUCT.get(v, v)
+            props[p] = v
+    for k, v in e.items():                                           # незнакомые поля -- не терять
+        if k not in known:
+            props[k if k.startswith("ma:") else "ma:" + k] = v
+    geom = {"type": "Point", "coordinates": [e["lon"], e["lat"]]} if "lat" in e and "lon" in e else None
+    return {"type": "Feature", "geometry": geom, "properties": props}
+
+
+def _from_feature(f: dict) -> Optional[dict]:
+    """Feature GeoJSON -> внутренний словарь (прежние имена полей)."""
+    if not isinstance(f, dict):
+        return None
+    props = dict(f.get("properties") or {})
+    back = {p: k for k, p in _PROPS}
+    rev = {v: k for k, v in _OSM_STRUCT.items()}
+    e = {}
+    for p, v in props.items():
+        k = back.get(p) or (p[3:] if p.startswith("ma:") else p)
+        if k == "type":
+            v = rev.get(v, v)
+        e[k] = v
+    g = f.get("geometry")
+    if isinstance(g, dict) and g.get("type") == "Point" and len(g.get("coordinates") or []) >= 2:
+        e["lon"], e["lat"] = float(g["coordinates"][0]), float(g["coordinates"][1])
+    return e
+
+
+CATALOG_AUTHOR = "(c) Serhii Horbachevskyi, s.gorbi@gmail.com"
+
+
+def _geojson_text(desc: str, rows: List[dict], author: str = CATALOG_AUTHOR) -> str:
+    """Файл справочника: по Feature на строку (правки видно в сравнении версий)."""
+    import json
+    return ('{\n "type": "FeatureCollection",\n "author": ' + json.dumps(author or CATALOG_AUTHOR, ensure_ascii=False)
+            + ',\n "description": ' + json.dumps(desc, ensure_ascii=False)
+            + ',\n "features": [\n' + ",\n".join("  " + json.dumps(_to_feature(e), ensure_ascii=False) for e in rows)
+            + "\n ]\n}\n")
+
+
+def _convert_legacy(d: str) -> List[str]:
+    """bridges_<код>.json без bridges_<код>.geojson -> перевести, старый -> .json.bak. -> строки для журнала."""
+    import json
+    out = []
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return out
+    for n in sorted(names):
+        if not (n.startswith(CATALOG_PREFIX) and n.endswith(".json")):
+            continue
+        src, dst = os.path.join(d, n), os.path.join(d, n[:-5] + CATALOG_EXT)
+        if os.path.isfile(dst):
+            continue
+        try:
+            with open(src, encoding="utf-8") as fh:
+                data = json.load(fh)
+            rows = data.get("bridges", []) if isinstance(data, dict) else data
+            rows = [e for e in rows if isinstance(e, dict) and e.get("name")]
+            desc = data.get("description", "") if isinstance(data, dict) else ""
+            with open(dst + ".part", "w", encoding="utf-8") as fh:
+                fh.write(_geojson_text(desc, rows))
+            os.replace(dst + ".part", dst)
+            os.replace(src, src + ".bak")
+            out.append(f"[мости] {n} -> {os.path.basename(dst)} (GeoJSON, записів {len(rows)}); старий -> {n}.bak")
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            out.append(f"[мости] {n} не переведено в GeoJSON ({type(exc).__name__}: {exc}) -- читаю як є")
+    return out
+CATALOG_OLD = "bridges.json"       # прежнее имя в geodata (до 09.12.2026) -- переименовывается один раз
+CATALOG_WARN: List[str] = []       # предупреждения последней загрузки (дубли имён между файлами) -- в журнал
+_FILE_OF: dict = {}                # имя записи -> файл, откуда она (правка пишется туда же)
+
+
+def catalog_path() -> str:
+    """Файл страны по умолчанию (новые записи)."""
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), CATALOG_FILE)
+
+
+def _catalog_files() -> List[str]:
+    """Все файлы справочника, страна по умолчанию -- первой. Старый geodata/bridges.json -> bridges_ua.json (один раз)."""
+    d = os.path.dirname(os.path.abspath(__file__))
+    old, new = os.path.join(d, CATALOG_OLD), os.path.join(d, "bridges_ua.json")   # дальше -- в GeoJSON (ниже)
+    if os.path.isfile(old) and not os.path.isfile(new) and not os.path.isfile(catalog_path()):
+        try:
+            os.replace(old, new)
+            print(f"[мости] {CATALOG_OLD} -> {CATALOG_FILE}")
+        except OSError as exc:
+            print(f"[мости] {CATALOG_OLD} не перейменовано ({exc}) -- читаю як є")
+            return [old]
+    for msg in _convert_legacy(d):
+        print(msg)
+    try:
+        ls = os.listdir(d)
+    except OSError:
+        ls = []
+    gj = {n[:-len(CATALOG_EXT)] for n in ls if n.startswith(CATALOG_PREFIX) and n.endswith(CATALOG_EXT)}
+    names = sorted(n for n in ls if n.startswith(CATALOG_PREFIX)
+                   and (n.endswith(CATALOG_EXT) or (n.endswith(".json") and n[:-5] not in gj)))   # не переведённый -- как есть
+    names.sort(key=lambda n: n != CATALOG_FILE)
+    return [os.path.join(d, n) for n in names]
+
+
+def _read_catalog(path: Optional[str] = None) -> List[dict]:
+    try:
+        with open(path or catalog_path(), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    if isinstance(d, dict) and d.get("type") == "FeatureCollection":
+        rows = [e for e in (_from_feature(f) for f in d.get("features") or []) if e]
+    else:
+        rows = d.get("bridges", []) if isinstance(d, dict) else d
+    rows = [e for e in rows if isinstance(e, dict) and e.get("name")]
+    for e in rows:
+        _FILE_OF[e["name"]] = os.path.abspath(path or catalog_path())
+    return rows
+
+
+def _read_all(files=None) -> List[dict]:
+    """Все файлы стран -> один список. Имя уже было в другом файле -- дубль: не берётся, строка в CATALOG_WARN."""
+    out, seen, warn = [], {}, []
+    for p in (_catalog_files() if files is None else files):
+        for e in _read_catalog(p):
+            if e["name"] in seen and seen[e["name"]] != p:
+                warn.append(f"[мости] дубль: «{e['name']}» ({os.path.basename(p)}) -- узято з {os.path.basename(seen[e['name']])}")
+                _FILE_OF[e["name"]] = os.path.abspath(seen[e["name"]])
+                continue
+            seen[e["name"]] = p
+            out.append(e)
+    CATALOG_WARN[:] = warn
+    for w in warn:
+        print(w)
+    return out
+
+
+def _write_catalog(rows: List[dict]) -> str:
+    """Записи -> их файлы (по _FILE_OF; новые -- в файл страны по умолчанию). -> путь последнего записанного файла
+    (для новой записи -- файла по умолчанию)."""
+    groups = {}
+    for e in rows:
+        groups.setdefault(_FILE_OF.get(e.get("name"), os.path.abspath(catalog_path())), []).append(e)
+    order = list(dict.fromkeys(_FILE_OF.get(e.get("name"), os.path.abspath(catalog_path())) for e in CATALOG))
+    order += [p for p in groups if p not in order]
+    last = None
+    for path, part in groups.items():
+        old = [e for e in CATALOG if _FILE_OF.get(e.get("name")) == path]
+        if part == old and os.path.isfile(path):                    # файл не изменился -- не трогать
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                hd = json.load(fh)
+            desc, author = hd.get("description", ""), hd.get("author", CATALOG_AUTHOR)
+        except (OSError, ValueError, AttributeError):
+            desc, author = "", CATALOG_AUTHOR
+        txt = _geojson_text(desc, part, author)                            # всегда GeoJSON (старые файлы переведены при чтении)
+        tmp = path + ".part"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(txt)
+        os.replace(tmp, path)
+        last = path
+    CATALOG[:] = _read_all([p for p in order if os.path.isfile(p)])
+    return last or os.path.abspath(catalog_path())
+
+
+CATALOG: List[dict] = _read_all()
 
 
 PIER_MIN_UNDER_M = 4.0             # под настилом меньше -- опор не рисуем (путепровод над дорогой -- на устоях)
@@ -47,21 +230,61 @@ FOOT_DECK_TH_M = 1.0
 
 
 def load_catalog(folder: Optional[str] = None) -> List[dict]:
-    """Встроенный справочник + bridges.json (из folder или рядом с программой); записи с тем же name -- заменяются."""
+    """Справочник мостов (geodata/bridges_*.json); folder -- прочитать файлы bridges_*.json из этой папки (проверки)."""
+    if folder:
+        names = sorted((n for n in os.listdir(folder) if n.startswith(CATALOG_PREFIX)
+                        and (n.endswith(CATALOG_EXT) or n.endswith(".json"))),
+                       key=lambda n: (n != CATALOG_FILE, n)) if os.path.isdir(folder) else []
+        rows = [e for n in names for e in _read_catalog(os.path.join(folder, n))]
+    else:
+        rows = CATALOG
+    return [dict(e) for e in rows if "lat" in e and "lon" in e]
+
+
+def _personal_dirs():
     import sys
-    cat = {e["name"]: dict(e) for e in CATALOG}
-    dirs = [folder] if folder else [os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else None,
-                                     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.getcwd()]
-    for here in dict.fromkeys(d for d in dirs if d):                 # рядом с .exe / с программой / в рабочей папке
-        try:
-            with open(os.path.join(here, "bridges.json"), encoding="utf-8") as fh:
-                for e in json.load(fh):
-                    if isinstance(e, dict) and e.get("name"):
-                        cat[e["name"]] = {**cat.get(e["name"], {}), **e}
-            break
-        except (OSError, ValueError):
+    return [d for d in dict.fromkeys([os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else None,
+                                      os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.getcwd()]) if d]
+
+
+def migrate_personal() -> Optional[str]:
+    """Один раз: bridges.json рядом с программой -> справочник. Запись с тем же name получает поля из файла (как раньше
+    при чтении: файл главнее), источник дописывается; совпадает целиком -- не трогается; новая (в т.ч. имя моста по
+    bridge_id) -- добавляется. Потом файл -> bridges.json.merged.bak. -> строка для журнала или None."""
+    src = next((os.path.join(d, "bridges.json") for d in _personal_dirs()
+                if os.path.isfile(os.path.join(d, "bridges.json"))
+                and os.path.abspath(os.path.join(d, "bridges.json")) != os.path.abspath(catalog_path())), None)
+    if src is None:
+        return None
+    try:
+        with open(src, encoding="utf-8") as fh:
+            data = [e for e in json.load(fh) if isinstance(e, dict) and e.get("name")]
+    except (OSError, ValueError, TypeError) as exc:
+        return f"[мости] bridges.json не прочитано ({type(exc).__name__}: {exc}) -- не перенесено"
+    rows = [dict(e) for e in CATALOG]
+    by = {e["name"]: e for e in rows}
+    day = time.strftime("%Y-%m-%d")
+    same = upd = add = 0
+    for e in data:
+        h = by.get(e["name"])
+        if h is not None and all(h.get(k) == v for k, v in e.items() if k != "source"):
+            same += 1
             continue
-    return [e for e in cat.values() if "lat" in e and "lon" in e]
+        if h is not None:
+            src_old = h.get("source", "")
+            h.update(e)
+            h["source"] = (src_old + "; " if src_old else "") + f"правка з bridges.json ({day})" + (f": {e['source']}" if e.get("source") else "")
+            upd += 1
+        else:
+            e = dict(e)
+            e["source"] = (e.get("source", "") + "; " if e.get("source") else "") + f"перенесено з bridges.json ({day})"
+            rows.append(e)
+            by[e["name"]] = e
+            add += 1
+    if upd or add:
+        _write_catalog(rows)
+    os.replace(src, src + ".merged.bak")
+    return f"[мости] bridges.json перенесено в довідник: оновлено {upd}, нових {add}, вже були {same}; файл -> bridges.json.merged.bak"
 
 
 def _pier_step(L: float) -> float:
@@ -111,14 +334,15 @@ def build_models(np, bridges: Sequence[tuple], ground_fn, catalog: Optional[List
         if len(pts) < 2:
             continue
         lat, lon, deck, g = bridge_deck(pts, ground_fn)
-        if kind == "foot":                                           # переход над трассой: настил ровный, над дорогой с просветом
-            deck = np.full_like(np.asarray(g, float), float(np.median(g)) + FOOT_DECK_M)
         s, _kx = _cum(np, lat, lon)
+        if kind == "foot" and float(s[-1]) <= FOOT_OVERPASS_MAX_M:   # переход над трассой: настил ровный, над дорогой
+            deck = np.full_like(np.asarray(g, float), float(np.median(g)) + FOOT_DECK_M)
         pieces.append({"id": str(bid), "kind": str(kind), "width": float(width), "lat": lat, "lon": lon, "s": s,
                        "deck": np.asarray(deck, float), "g": np.asarray(g, float), "piers": None, "layer": int(layer)})
     groups = group_pieces(np, pieces)                                # куски одного моста -> одна сущность «мост»
     for grp in groups:                                               # настил -- ровной линией по всему мосту, не по рельефу
         smooth_deck(np, [pieces[k] for k in grp])
+    ground_free_ends(np, pieces, groups)                             # съезды развязок: свободный конец -- на землю
     for p in pieces:
         if p["layer"] > 1:
             p["deck"] = p["deck"] + DECK_LAYER_M * (p["layer"] - 1)
@@ -149,7 +373,9 @@ def build_models(np, bridges: Sequence[tuple], ground_fn, catalog: Optional[List
                     q["bname"] = str(e.get("name", ""))
         if not e.get("type"):                                        # запись без конструкции -- только имя
             continue
-        grps = [[p] for p in mine] if e.get("type") in ("arch", "truss") else [mine]   # арка/ферма -- над каждым мостом своя
+        grps = ([[p] for p in mine] if e.get("type") in ("arch", "truss") and not e.get("together")   # арка/ферма -- над
+                else [mine])                                         # каждым мостом своя; together -- одна на всю ширину
+        #                                                              (Подольский: две арки по краям, полотна -- между ними)
         for grp in grps:
             st = _structure(np, e, grp, ground_fn)
             ax = max(grp, key=lambda p: p["s"][-1])
@@ -159,7 +385,7 @@ def build_models(np, bridges: Sequence[tuple], ground_fn, catalog: Optional[List
     for grp in groups:                                               # тип из OSM, справочника нет -- конструкция по геометрии
         ps = [pieces[k] for k in grp]
         t = ps[0].get("btype", "beam")
-        if ps[0].get("bridge") in done or t == "beam":
+        if ps[0].get("bridge") in done or t in ("beam", "deck_arch"):
             continue
         if t == "floating":                                          # наплавной: настил на воде, без опор
             for p in ps:
@@ -185,7 +411,10 @@ def build_models(np, bridges: Sequence[tuple], ground_fn, catalog: Optional[List
 AUTO_MIN_M = 60.0                 # короче -- конструкцию не рисуем (балка): ферма/арка на 20 м -- шум данных
 HINT_NEAR_M = 25.0                # линия OSM -- к куску, если четверти куска не дальше (OSM не сдвинут под снимок)
 OSM_STRUCTURE = {"beam": "beam", "girder": "beam", "humpback": "beam", "box_girder": "beam",
-                 "truss": "truss", "cantilever": "truss", "arch": "arch", "tied_arch": "arch",
+                 "truss": "truss", "cantilever": "truss",
+                 # «arch» в OSM -- просто арочный мост, чаще всего арка ПОД настилом (бетонный путепровод): сверху её не
+                 # видно, рисуется обычным мостом на опорах. Арка НАД дорогой -- «tied_arch» (и записи справочника)
+                 "arch": "deck_arch", "tied_arch": "arch",
                  "cable-stayed": "cable_stayed", "cable_stayed": "cable_stayed",
                  "suspension": "suspension", "simple-suspension": "suspension", "floating": "floating"}
 
@@ -337,14 +566,122 @@ def assign_names(np, pieces, groups, named):
                 pieces[k]["bname"] = nm
 
 
+FREE_END_M = 4.0         # конец куска ближе этого к точке другого моста -- он к нему примыкает (не свободный);
+                         # к куску того же моста -- ближе CHAIN_GAP_M (в данных мост бывает кусками с разрывом)
+FREE_END_LIFT_M = 1.0    # свободный конец выше земли больше этого -- съезд «висел бы»: опускаем к земле
+
+
+JOIN_DZ_M = 2.5                   # стык кусков -- настилы на одной высоте (иначе это пересечение уровней)
+
+
+def ground_free_ends(np, pieces, groups=None):
+    """Свободный конец куска (к нему не примыкает ни один другой мост) -- на земле. Настил всего моста -- одна дуга вдоль
+    его главной оси (smooth_deck), а у развязки съезды уходят в стороны: их концы ложатся на середину дуги и висели на
+    высоте путепровода (Шулявка, Нивки). Теперь такой съезд плавно сходит к земле у своего свободного конца; конец,
+    которым он примыкает к путепроводу, остаётся на его высоте. У прямых мостов концы и так на земле -- без изменений."""
+    if len(pieces) < 2:
+        return
+    gid = {}
+    for n_, grp in enumerate(groups or []):
+        for k_ in grp:
+            gid[k_] = n_
+    pts = []
+    for k, p in enumerate(pieces):
+        if is_overpass(p):
+            continue
+        pts.append((k, np.asarray(p["lat"], float), np.asarray(p["lon"], float), np.asarray(p["deck"], float).copy()))
+
+    def end_dir(qla, qlo, n, kx):
+        """Куда идёт кусок ОТ своего конца n (внутрь куска): единичный вектор (восток, север) или None."""
+        m = len(qla)
+        if m < 2 or n not in (0, m - 1):
+            return None
+        a, b = (0, 1) if n == 0 else (m - 1, m - 2)
+        for b_ in ([b] + list(range(b + 1, m)) if n == 0 else [b] + list(range(b - 1, -1, -1))):
+            vx, vy = (float(qlo[b_]) - float(qlo[a])) * kx, (float(qla[b_]) - float(qla[a])) * 110540.0
+            vl = math.hypot(vx, vy)
+            if vl > 0.5:
+                return vx / vl, vy / vl
+        return None
+
+    # 1) какие концы свободны -- по ИСХОДНЫМ настилам всех кусков (раньше решение принималось по ходу, когда соседи
+    #    уже были опущены, и итог зависел от порядка кусков)
+    frees = {}
+    for k, p in enumerate(pieces):
+        if is_overpass(p) or len(p["lat"]) < 2:
+            continue
+        kx = 111320.0 * math.cos(math.radians(float(p["lat"][0])))
+        free = []
+        for e in (0, -1):
+            la, lo = float(p["lat"][e]), float(p["lon"][e])
+            own = end_dir(p["lat"], p["lon"], 0 if e == 0 else len(p["lat"]) - 1, kx)
+            ux, uy = (-own[0], -own[1]) if own else (0.0, 0.0)       # наружу от куска
+            near = False
+            z_end = float(np.asarray(p["deck"], float)[e])
+            for j, qla, qlo, qdk in pts:
+                if j == k:
+                    continue
+                d = np.hypot((qla - la) * 110540.0, (qlo - lo) * kx)
+                n = int(np.argmin(d))
+                if float(d[n]) > CHAIN_GAP_M:
+                    continue
+                vx, vy = (float(qlo[n]) - lo) * kx, (float(qla[n]) - la) * 110540.0
+                along = vx * ux + vy * uy
+                lateral = abs(vx * uy - vy * ux)
+                qd = end_dir(qla, qlo, n, kx)
+                if own and qd is not None and abs(qd[0] * ux + qd[1] * uy) > 0.85 and lateral > 1.5 and abs(along) < lateral:
+                    continue                                         # соседний ПАРАЛЛЕЛЬНЫЙ кусок рядом (путь многопутного
+                    #                                                  моста, второе полотно): не стык и не продолжение
+                if float(d[n]) <= FREE_END_M and abs(float(qdk[n]) - z_end) <= JOIN_DZ_M:
+                    near = True                                      # другой кусок вплотную и на той же высоте -- примыкает
+                    break                                            # (кусок ниже или выше -- пересечение, а не стык)
+                if own and k in gid and gid.get(j) == gid[k] and qd is not None:
+                    # тот же мост с разрывом -- продолжение, только если он ЗА концом по оси и УХОДИТ дальше:
+                    # соседнее полотно сбоку (Южный, Подольский мост, Кольцевая, съезд у Нивок) -- не продолжение
+                    dz = abs(float(qdk[n]) - z_end)
+                    if (along > 0.0 and lateral <= max(6.0, 0.35 * along) and qd[0] * ux + qd[1] * uy > 0.8
+                            and dz <= JOIN_DZ_M + 0.08 * float(d[n])):
+                        near = True
+                        break
+            free.append(not near)
+        frees[k] = free
+    # 2) свободные поднятые концы -- на землю
+    for k, free in frees.items():
+        p = pieces[k]
+        deck, g, s = np.asarray(p["deck"], float), np.asarray(p["g"], float), np.asarray(p["s"], float)
+        L = float(s[-1]) or 1.0
+        lift0, lift1 = (float(deck[0] - g[0]) if free[0] else 0.0), (float(deck[-1] - g[-1]) if free[1] else 0.0)
+        if lift0 <= FREE_END_LIFT_M:
+            lift0 = 0.0
+        if lift1 <= FREE_END_LIFT_M:
+            lift1 = 0.0
+        if not (lift0 or lift1):
+            continue
+        t = s / L
+        if lift0 and lift1:                                          # оба конца свободны и подняты: дуга над землёй
+            w0, w1 = 1.0 - t, t                                      # (концы -- на землю, середина -- как была)
+            p["deck"] = deck - lift0 * w0 ** 2 - lift1 * w1 ** 2
+        elif lift0:
+            p["deck"] = deck - lift0 * (1.0 - t) ** 2                # плавно: у свободного конца круче, к стыку -- полого
+        else:
+            p["deck"] = deck - lift1 * t ** 2
+        p["deck"] = np.maximum(p["deck"], g + 0.3)                   # не под землю
+
+
+LONG_END_WIN_M = 30.0              # окно «земля у конца моста»
+LONG_RAMP_MIN_M = 150.0            # длинный мост (длиннее двух подъёмов): подъём у берега -- не короче этого
+LONG_RAMP_PER_M = 25.0             # и ~4 % (25 м пути на метр просвета)
+LONG_CLEAR_M = 12.0                # просвет длинного моста вне главного пролёта (главный -- из справочника: clearance_m)
+
+
 def smooth_deck(np, grp):
     """Настил моста -- как стол аэродрома: никаких волн по рельефу. Раньше у каждого куска был свой профиль, и он шёл
     за землёй под ним (кочки SRTM, острова, насыпи), а стык кусков посреди реки садился на воду. Теперь на весь мост
     (все его полотна и продолжения) -- одна гладкая линия: прямая между настоящими концами моста и, если нужен просвет
     над рекой/дорогой, одна плавная дуга (парабола) поверх неё. Пешеходные переходы -- ровные (свой расчёт)."""
-    ps = [p for p in grp if p["kind"] != "foot"]
+    ps = [p for p in grp if not is_overpass(p)]
     if not ps:
-        return
+        return False
     from geodata.osm_obstacles import BRIDGE_MAX_ABOVE_M, BRIDGE_OVERPASS_CLEAR_M, BRIDGE_VALLEY_M
     la = np.concatenate([p["lat"] for p in ps])
     lo = np.concatenate([p["lon"] for p in ps])
@@ -360,16 +697,25 @@ def smooth_deck(np, grp):
     a0, a1 = float(along.min()), float(along.max())
     L = a1 - a0
     if L < 5.0:
-        return
-    end = lambda a: float(np.median(g[np.abs(along - a) <= max(8.0, 0.02 * L)]))   # берег -- земля у самого конца
+        return False
+    # берег -- земля у самого конца. Окно было 2 % длины: у моста 18 км (Крымский) это 360 м, в окно попадала вода, и
+    # настил начинался «на воде» (0.1 м при насыпи 8.5 м). Не больше LONG_END_WIN_M.
+    end = lambda a: float(np.median(g[np.abs(along - a) <= max(8.0, min(0.02 * L, LONG_END_WIN_M))]))
     h0, h1 = end(a0), end(a1)
     t = (along - a0) / L
     lin = h0 + (h1 - h0) * t
     dep = float(np.max(lin - g))
     clear = BRIDGE_OVERPASS_CLEAR_M if dep < BRIDGE_VALLEY_M else min(40.0, 5.0 + 0.02 * L, dep + 15.0)
-    shape = 4.0 * t * (1.0 - t)                                      # дуга: 0 на концах, 1 посередине
-    mid = (t > 0.1) & (t < 0.9)
-    need = g + clear * np.sin(np.pi * t)                             # к берегам просвет сходит на нет
+    R = max(LONG_RAMP_MIN_M, LONG_RAMP_PER_M * clear)                # длинный мост: набор высоты у берегов -- не дугой на
+    if L > 2.0 * R:                                                  # километры (концы лежали на воде), а подъёмом ~4 %
+        ramp = lambda x: np.clip(x, 0.0, 1.0) ** 2 * (3.0 - 2.0 * np.clip(x, 0.0, 1.0))
+        shape = ramp(t * L / R) * ramp((1.0 - t) * L / R)            # 0 у концов, 1 на всей средней части
+        mid = shape > 0.99
+        need = g + min(clear, LONG_CLEAR_M)                          # эстакада над водой: ровный просвет, не горб на 20-40 м
+    else:
+        shape = 4.0 * t * (1.0 - t)                                  # дуга: 0 на концах, 1 посередине
+        mid = (t > 0.1) & (t < 0.9)
+        need = g + clear * np.sin(np.pi * t)                         # к берегам просвет сходит на нет
     A = float(np.max((need - lin)[mid] / shape[mid])) if mid.any() else 0.0
     A = min(max(A, 0.0), BRIDGE_MAX_ABOVE_M)
     k0 = 0
@@ -377,6 +723,7 @@ def smooth_deck(np, grp):
         n = len(p["lat"])
         p["deck"] = lin[k0:k0 + n] + A * shape[k0:k0 + n]
         k0 += n
+    return L > 2.0 * R
 
 
 def _own_piers(p):
@@ -384,13 +731,31 @@ def _own_piers(p):
     st = _pier_step(L)
     n = int(round(L / st)) if st else 0
     inner = [L * k / n for k in range(1, n)] if n >= 2 else []
-    if p.get("kind") == "foot":                                      # переход: башни лестниц/лифтов по концам
+    if is_overpass(p):                                               # переход: башни лестниц/лифтов по концам
         e = min(1.5, L / 4.0)
         return [e] + inner + [L - e]
     return inner
 
 
 FOOT_DECK_M = 6.5                 # пешеходный переход: верх настила над дорогой (просвет ~5.5 м + настил)
+FOOT_OVERPASS_MAX_M = 80.0        # длиннее -- не переход над трассой, а пешеходный мост (через реку, овраг, пути с подходами)
+
+
+def is_overpass(p) -> bool:
+    """Пешеходный переход над дорогой: ровный настил на FOOT_DECK_M над землёй, башни лестниц по концам. Длинный
+    пешеходный мост так строить нельзя: ровный настил над медианой земли на сотнях метров висел в воздухе над низиной
+    (Белая Церковь, у пр. Князя Володимира) -- он строится как обычный мост: концы на земле, дуга над пролётом."""
+    if p.get("kind") != "foot":
+        return False
+    s_ = p.get("s")
+    if s_ is not None and len(s_):
+        L = float(s_[-1])
+    else:
+        la, lo = p["lat"], p["lon"]
+        kx = 111320.0 * math.cos(math.radians(float(la[0])))
+        L = float(sum(math.hypot((float(lo[k + 1]) - float(lo[k])) * kx, (float(la[k + 1]) - float(la[k])) * 110540.0)
+                      for k in range(len(la) - 1)))
+    return L <= FOOT_OVERPASS_MAX_M
 
 
 def crosses_traffic(np, pts, lines, grid=None):
@@ -552,6 +917,48 @@ def objects(np, pieces, structures) -> List[dict]:
     return out
 
 
+def _raise_main(np, p, ps, main, clr):
+    """Главный пролёт справочника: настил куска p (ps -- его точки на оси конструкции) поднят до воды + clearance_m."""
+    water = float(np.min(p["g"]))
+    span = main[1] - main[0]
+    t = np.clip(1.0 - np.maximum(np.maximum(main[0] - ps, ps - main[1]), 0.0) / (1.5 * span), 0.0, 1.0)
+    w = 0.5 - 0.5 * np.cos(np.pi * t)                             # 1 в главном пролёте, к краям перехода -- 0
+    p["deck"] = np.maximum(p["deck"], p["deck"] * (1 - w) + (water + float(clr)) * w)
+
+
+def _old_decks(np, pcs, sts):
+    """Файл, посчитанный до DECK_RULE 2: настил ДЛИННЫХ мостов -- заново по новому правилу (из сохранённой земли под
+    настилом), уровень (layer) и главный пролёт справочника -- поверх, как при расчёте. Короткие мосты не меняются."""
+    grp = {}
+    for p in pcs:
+        if p.get("bridge"):
+            grp.setdefault(p["bridge"], []).append(p)
+    for bid, ps in grp.items():
+        old = [p["deck"].copy() for p in ps]
+        if not smooth_deck(np, ps):
+            for p, d in zip(ps, old):                                 # не длинный -- как было (с развязками и уровнями)
+                p["deck"] = d
+            continue
+        for p in ps:
+            if int(p.get("layer", 1)) > 1:
+                p["deck"] = p["deck"] + DECK_LAYER_M * (int(p["layer"]) - 1)
+        byid = {p["id"]: p for p in ps}
+        for st in sts:
+            if st.get("bridge") != bid:
+                continue
+            mine = [byid[i] for i in st.get("pieces", []) if i in byid]
+            decks = []
+            for p in mine:
+                pr, _d = _project(np, p["lat"], p["lon"], st["lat"], st["lon"], st["s"])
+                if st.get("clearance_m"):
+                    _raise_main(np, p, pr, st["main"], st["clearance_m"])
+                decks.append((pr, p["deck"]))
+            if decks:
+                st["deck"] = np.max([np.interp(st["s"], *((d[0], d[1]) if d[0][0] <= d[0][-1] else (d[0][::-1], d[1][::-1])))
+                                     for d in decks], axis=0)
+    return pcs, sts
+
+
 def _structure(np, e, mine, ground_fn):
     """Конструкция по записи справочника e над кусками mine: ось, опоры, главный пролёт, настил; куски получают опоры."""
     clat, clon = float(e["lat"]), float(e["lon"])
@@ -591,11 +998,7 @@ def _structure(np, e, mine, ground_fn):
     for p in mine:
         ps, dist = _project(np, p["lat"], p["lon"], alat, alon, as_)
         if clr:
-            water = float(np.min(p["g"]))
-            span = main[1] - main[0]
-            t = np.clip(1.0 - np.maximum(np.maximum(main[0] - ps, ps - main[1]), 0.0) / (1.5 * span), 0.0, 1.0)
-            w = 0.5 - 0.5 * np.cos(np.pi * t)                     # 1 в главном пролёте, к краям перехода -- 0
-            p["deck"] = np.maximum(p["deck"], p["deck"] * (1 - w) + (water + float(clr)) * w)
+            _raise_main(np, p, ps, main, clr)
         p["piers"] = [float(np.interp(sv, ps if ps[0] <= ps[-1] else ps[::-1],
                                       p["s"] if ps[0] <= ps[-1] else p["s"][::-1]))
                       for sv in sup[1:-1] if min(ps) + 5.0 < sv < max(ps) - 5.0
@@ -636,10 +1039,112 @@ def _off(lat, lon, east, north):
     return lat + north / 110540.0, lon + east / (111320.0 * math.cos(math.radians(lat)))
 
 
+STAIRS_MIN_RISE_M = 1.5           # конец перехода ниже над землёй -- лестницы не нужно
+STAIRS_SLOPE = math.tan(math.radians(33.0))   # стандартная лестница: 33 градуса (ступень ~16 x 25 см)
+STAIRS_LANDING_M = 1.5            # площадка наверху стандартной лестницы
+STAIRS_MAX_R_M = 1.5              # полуширина лестницы (не шире 3 м)
+STEPS_NEAR_M = 12.0               # лестница из данных: её конец не дальше этого от конца перехода
+STEPS_CHAIN_M = 3.0               # куски лестницы из данных -- одна лестница, если концы ближе этого
+STEPS_MAX_M = 80.0                # длиннее -- не лестница перехода
+
+
+def attach_steps(np, pieces, steps):
+    """Лестницы из данных (Overture steps: [(точки (lat, lon), ширина)]) -> к концам пешеходных переходов: p["stairs"] =
+    {0 или -1: [(lat, lon), ...] от конца перехода вниз}. Куски одной лестницы (марш, площадка, марш) -- сцепляются."""
+    if not steps:
+        return
+    kx = lambda la: 111320.0 * math.cos(math.radians(la))
+    d = lambda a, b: math.hypot((a[1] - b[1]) * kx(a[0]), (a[0] - b[0]) * 110540.0)
+    boxes = [(min(q[0] for q in pts), max(q[0] for q in pts), min(q[1] for q in pts), max(q[1] for q in pts)) for pts, _w in steps]
+    for p in pieces:
+        if p.get("kind") != "foot":
+            continue
+        la0, la1 = float(np.min(p["lat"])) - 0.002, float(np.max(p["lat"])) + 0.002
+        lo0, lo1 = float(np.min(p["lon"])) - 0.003, float(np.max(p["lon"])) + 0.003
+        near = [st for st, b in zip(steps, boxes) if b[1] >= la0 and b[0] <= la1 and b[3] >= lo0 and b[2] <= lo1]
+        if not near:
+            continue
+        got = {}
+        for end in (0, -1):
+            e = (float(p["lat"][end]), float(p["lon"][end]))
+            best = None
+            for pts, _w in near:
+                for flip in (False, True):
+                    q = list(pts[::-1]) if flip else list(pts)
+                    dd = d(e, q[0])
+                    if dd <= STEPS_NEAR_M and (best is None or dd < best[0]):
+                        best = (dd, q)
+            if best is None:
+                continue
+            chain, used = list(best[1]), {id(best[1])}
+            for _ in range(6):                                       # продолжение: следующий кусок от нижнего конца
+                tail, nxt = chain[-1], None
+                for pts, _w in near:
+                    for q in (list(pts), list(pts[::-1])):
+                        if d(tail, q[0]) <= STEPS_CHAIN_M and d(chain[-2], q[1]) > 1.0 and q[0] != chain[0]:
+                            nxt = q
+                            break
+                    if nxt:
+                        break
+                if nxt is None or sum(d(a, b) for a, b in zip(chain, chain[1:])) > STEPS_MAX_M:
+                    break
+                chain += nxt[1:]
+            got[end] = [e] + chain[1:] if d(e, chain[0]) <= 1.5 else [e] + chain   # короткий кусок у стыка -- без огрызка ступеней
+        if got:
+            p["stairs"] = got
+
+
+def stairs_for(np, p):
+    """Лестницы концов пешеходного перехода как балки «stairs» (lat0, lon0, z0, lat1, lon1, z1, полуширина, "stairs"):
+    по данным (p["stairs"]) или стандартные -- продолжением оси наружу, 33 градуса, площадка наверху."""
+    out = []
+    r = min(STAIRS_MAX_R_M, float(p["width"]) / 2.0)
+    for end in (0, -1):
+        top = float(p["deck"][end]) - FOOT_DECK_TH_M
+        bot = float(p["g"][end])
+        rise = top - bot
+        if not (rise >= STAIRS_MIN_RISE_M):
+            continue
+        line = (p.get("stairs") or {}).get(end)
+        if line and len(line) >= 2:
+            line = list(line)
+            kx = 111320.0 * math.cos(math.radians(line[0][0]))
+            seg = [math.hypot((b[1] - a[1]) * kx, (b[0] - a[0]) * 110540.0) for a, b in zip(line, line[1:])]
+            need = rise / STAIRS_SLOPE
+            if sum(seg) < 0.8 * need and seg[-1] > 0.3:                # в данных -- только часть лестницы (марш 4-6 м на
+                (a_, b_) = line[-2], line[-1]                        # подъём 5.5 м -- круче 45°): дальше тем же направлением
+                ex, ny = (b_[1] - a_[1]) * kx / seg[-1], (b_[0] - a_[0]) * 110540.0 / seg[-1]
+                ext = need - sum(seg)
+                line.append(_off(b_[0], b_[1], ex * ext, ny * ext))
+                seg.append(ext)
+            L = sum(seg) or 1.0
+            s = 0.0
+            for (a, b), ln in zip(zip(line, line[1:]), seg):
+                z0, z1 = top - rise * s / L, top - rise * (s + ln) / L
+                out.append((a[0], a[1], z0, b[0], b[1], z1, r, "stairs"))
+                s += ln
+            continue
+        la, lo = float(p["lat"][end]), float(p["lon"][end])
+        ux, uy = _dir(np, p, float(p["s"][end]))
+        sg = -1.0 if end == 0 else 1.0                               # наружу от перехода
+        l1, o1 = _off(la, lo, ux * sg * STAIRS_LANDING_M, uy * sg * STAIRS_LANDING_M)
+        run = rise / STAIRS_SLOPE
+        l2, o2 = _off(l1, o1, ux * sg * run, uy * sg * run)
+        out.append((la, lo, top, l1, o1, top, r, "landing"))
+        out.append((l1, o1, top, l2, o2, bot, r, "stairs"))
+    return out
+
+
 def beams(np, pieces, structures) -> List[tuple]:
     """Конструкции мостов как «балки»: (lat0, lon0, z0, lat1, lon1, z1, радиус м, часть). Опоры, пилоны, ванты, арки,
-    подвески. Настил -- отдельно (лента по профилю куска)."""
+    подвески, лестницы переходов. Настил -- отдельно (лента по профилю куска)."""
     out = []
+    for p in pieces:                                                 # лестницы пешеходных переходов
+        if p.get("kind") == "foot":
+            try:
+                out += stairs_for(np, p)
+            except Exception:
+                pass
     for p in pieces:                                                 # опоры: столб (узкий мост) или два столба
         foot = p.get("kind") == "foot"
         th = FOOT_DECK_TH_M if foot else 1.8
@@ -782,8 +1287,136 @@ def beam_hit(bs, lat: float, lon: float, alt: float, margin: float = 1.0):
     return None
 
 
+def _seg_seg_d2(p0, p1, q0, q1):
+    """Квадрат наименьшего расстояния между отрезками p0-p1 и q0-q1 (3D, кортежи)."""
+    ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    vx, vy, vz = q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]
+    wx, wy, wz = p0[0] - q0[0], p0[1] - q0[1], p0[2] - q0[2]
+    a, b, c = ux * ux + uy * uy + uz * uz, ux * vx + uy * vy + uz * vz, vx * vx + vy * vy + vz * vz
+    d, e = ux * wx + uy * wy + uz * wz, vx * wx + vy * wy + vz * wz
+    D = a * c - b * b
+    sN, sD, tN, tD = 0.0, D, 0.0, D
+    if D < 1e-12:                                                # почти параллельны
+        sN, sD, tN, tD = 0.0, 1.0, e, c
+    else:
+        sN, tN = b * e - c * d, a * e - b * d
+        if sN < 0.0:
+            sN, tN, tD = 0.0, e, c
+        elif sN > sD:
+            sN, tN, tD = sD, e + b, c
+    if tN < 0.0:
+        tN = 0.0
+        sN, sD = (0.0, sD) if -d < 0.0 else ((sD, sD) if -d > a else (-d, a))
+    elif tN > tD:
+        tN = tD
+        sN, sD = (0.0, sD) if (-d + b) < 0.0 else ((sD, sD) if (-d + b) > a else (-d + b, a))
+    sc = 0.0 if abs(sN) < 1e-12 or sD == 0 else sN / sD
+    tc = 0.0 if abs(tN) < 1e-12 or tD == 0 else tN / tD
+    dx, dy, dz = wx + sc * ux - tc * vx, wy + sc * uy - tc * vy, wz + sc * uz - tc * vz
+    return dx * dx + dy * dy + dz * dz
+
+
+def beam_hit_path(bs, a, b, margin: float = 1.0):
+    """Как beam_hit, но по ОТРЕЗКУ пути борта с прошлого такта (a -> b: (lat, lon, alt)). Точка на такт проскакивала
+    тонкие балки (подвески 0.3 м, арка 2.8 м при шаге борта 2-4 м за такт) -- через арку Крымского моста пролетали (04.12)."""
+    la_, lo_ = b[0], b[1]
+    kx = 111320.0 * math.cos(math.radians(la_))
+    A = ((a[1] - lo_) * kx, (a[0] - la_) * 110540.0, a[2])
+    B = (0.0, 0.0, b[2])
+    pad_la, pad_lo = 0.003 + abs(a[0] - b[0]), 0.004 + abs(a[1] - b[1])
+    for la0, lo0, z0, la1, lo1, z1, r, part in bs:
+        if min(la0, la1) - pad_la > la_ or la_ > max(la0, la1) + pad_la or min(lo0, lo1) - pad_lo > lo_ or lo_ > max(lo0, lo1) + pad_lo:
+            continue
+        P = ((lo0 - lo_) * kx, (la0 - la_) * 110540.0, z0)
+        Q = ((lo1 - lo_) * kx, (la1 - la_) * 110540.0, z1)
+        if _seg_seg_d2(A, B, P, Q) <= (r + margin) ** 2:
+            return part, max(z0, z1)
+    return None
+
+
+# ------------------------------------------------------------------------------------------------- готовые мосты для полёта
+INDEX_CELL_DEG = 0.01              # ячейка поиска (~1.1 x 0.7 км): борт смотрит свою и соседние
+
+
+class BridgeIndex:
+    """Мосты модели земли, готовые для полёта: «балки» (опоры, пилоны, ванты, арки) посчитаны ОДИН раз при чтении модели
+    (в фоне), куски и балки разложены по ячейкам. Камера берёт балки своих мостов, проверка удара -- куски и балки у борта,
+    ничего не пересчитывая. Раньше балки считались заново при каждой пересборке мостов камеры и при каждой смене мостов
+    рядом с бортом (журналы: _sim_check_bridge, beam_hit -- подвисания окна по 0.1 с)."""
+
+    def __init__(self, np, pieces, structures):
+        self.by_piece, self.by_struct = {}, {}
+        for p in pieces:
+            try:
+                self.by_piece[p["id"]] = beams(np, [p], [])
+            except Exception:
+                self.by_piece[p["id"]] = []
+        for st in structures:
+            try:
+                self.by_struct.setdefault(st.get("bridge", ""), []).extend(beams(np, [], [st]))
+            except Exception:
+                pass
+        self.n_beams = sum(len(v) for v in self.by_piece.values()) + sum(len(v) for v in self.by_struct.values())
+        self._pcell, self._bcell = {}, {}
+        for p in pieces:
+            for c in self._cells(float(np.min(p["lat"])), float(np.min(p["lon"])), float(np.max(p["lat"])), float(np.max(p["lon"]))):
+                self._pcell.setdefault(c, []).append(p)
+        for b in [b for v in self.by_piece.values() for b in v] + [b for v in self.by_struct.values() for b in v]:
+            for c in self._cells(min(b[0], b[3]), min(b[1], b[4]), max(b[0], b[3]), max(b[1], b[4])):
+                self._bcell.setdefault(c, []).append(b)
+
+    @staticmethod
+    def _cells(la0, lo0, la1, lo1):
+        k = INDEX_CELL_DEG
+        return [(i, j) for i in range(int(math.floor(la0 / k)), int(math.floor(la1 / k)) + 1)
+                for j in range(int(math.floor(lo0 / k)), int(math.floor(lo1 / k)) + 1)]
+
+    def _near(self, grid, lat, lon):
+        i, j = int(math.floor(lat / INDEX_CELL_DEG)), int(math.floor(lon / INDEX_CELL_DEG))
+        seen, out = set(), []
+        for a in (i - 1, i, i + 1):
+            for b in (j - 1, j, j + 1):
+                for x in grid.get((a, b), ()):
+                    if id(x) not in seen:
+                        seen.add(id(x))
+                        out.append(x)
+        return out
+
+    def pieces_near(self, lat, lon):
+        return self._near(self._pcell, lat, lon)
+
+    def beams_near(self, lat, lon):
+        return self._near(self._bcell, lat, lon)
+
+    def beams_for(self, pieces, structures):
+        """Готовые балки этих кусков и конструкций; второе -- куски и конструкции, которых в индексе нет (досчитать)."""
+        out, miss_p, miss_s = [], [], []
+        for p in pieces:
+            got = None if p.get("_adj") else self.by_piece.get(p["id"])   # настил сдвинут под землю камеры -- опоры заново
+            if got is None:
+                miss_p.append(p)
+            else:
+                out.extend(got)
+        for st in structures:
+            got = self.by_struct.get(st.get("bridge", ""))
+            if got is None:
+                miss_s.append(st)
+            else:
+                out.extend(got)
+        return out, (miss_p, miss_s)
+
+
+def piece_mid(br):
+    """Середина куска моста из данных полёта (kind, width, pts, layer, id) -> (lat, lon)."""
+    pts = br[2]
+    la, lo = pts[len(pts) // 2]
+    return float(la), float(lo)
+
+
 # ------------------------------------------------------------------------------------------------- хранение: мосты -- отдельно
-STORE_VERSION = 1
+STORE_VERSION = 2
+DECK_RULE = 2      # 2: настил длинных мостов -- подъёмом у берегов, концы на берегу (Крымский мост, 04.12); файлы без
+                   # отметки -- поправляются при чтении (версию файлов не поднимаем: мосты в плитках «Карты» пропали бы)
 
 
 def store_path(folder: str, i: int, j: int) -> str:
@@ -802,13 +1435,39 @@ def save_cells(np, folder, cells, pieces, structures, cell_deg) -> int:
         ids = {b for b, c in home.items() if c == (i, j)}
         doc = json.loads(to_json(np, [p for p in pieces if p.get("bridge") in ids],
                                  [s_ for s_ in structures if s_.get("bridge") in ids]))
-        doc.update(version=STORE_VERSION, built=time.time(), bridges=[o for o in obs if o["id"] in ids])
+        doc.update(version=STORE_VERSION, built=time.time(), bridges=[o for o in obs if o["id"] in ids], arch_rule=ARCH_RULE,
+                   deck_rule=DECK_RULE)
         tmp = store_path(folder, i, j) + ".part"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, ensure_ascii=False)
         os.replace(tmp, store_path(folder, i, j))
         n += len(ids)
     return n
+
+
+ARCH_RULE = 2      # 2: OSM «arch» -- без арки над настилом (deck_arch); файлы без отметки -- поправляются при чтении
+
+
+def _old_arches(np, pcs, sts, objs):
+    """Файл, посчитанный до ARCH_RULE 2: арки «по тегу OSM» (auto) над настилом убрать, такие мосты -- обычными, на своих
+    опорах (как мост без справочника). Арки из справочника (не auto) не трогаются."""
+    drop = {st.get("bridge") for st in sts if st.get("auto") and st.get("type") == "arch"}
+    if not drop:
+        return pcs, sts, objs
+    sts = [st for st in sts if st.get("bridge") not in drop]
+    grp = {}
+    for p in pcs:
+        if p.get("bridge") in drop:
+            p["piers"] = None
+            p["btype"] = "deck_arch"
+            grp.setdefault(p["bridge"], []).append(p)
+    for ps in grp.values():
+        smooth_deck(np, ps)
+        _shared_piers(np, ps)
+    for o in objs:
+        if o.get("id") in drop:
+            o["type"] = "deck_arch"
+    return pcs, sts, objs
 
 
 def load_cell(np, folder, i, j):
@@ -821,52 +1480,44 @@ def load_cell(np, folder, i, j):
     if int(d.get("version", 0)) != STORE_VERSION:
         return None
     pcs, sts = from_json(np, json.dumps({"pieces": d.get("pieces", []), "structures": d.get("structures", [])}))
-    return pcs, sts, list(d.get("bridges", []))
+    objs = list(d.get("bridges", []))
+    if int(d.get("arch_rule", 1)) < ARCH_RULE:
+        pcs, sts, objs = _old_arches(np, pcs, sts, objs)
+    if int(d.get("deck_rule", 1)) < DECK_RULE:
+        try:
+            pcs, sts = _old_decks(np, pcs, sts)
+        except Exception:
+            pass
+    return pcs, sts, objs
 
 
 def bridges_json_path() -> str:
-    import sys
-    dirs = [os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else None,
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.getcwd()]
-    dirs = [d for d in dirs if d]
-    for d in dirs:
-        if os.path.isfile(os.path.join(d, "bridges.json")):
-            return os.path.join(d, "bridges.json")
-    return os.path.join(dirs[0], "bridges.json")
+    """Куда пишутся имена мостов: сам справочник (bridges.json рядом с программой больше не ведётся)."""
+    return catalog_path()
 
 
 def rename(bridge_id: str, name: str, lat: float, lon: float) -> str:
-    """Имя моста -- в bridges.json: запись с этим bridge_id получает имя (с конструкцией -- остаётся с ней), иначе новая
+    """Имя моста -- в справочник: запись с этим bridge_id получает имя (с конструкцией -- остаётся с ней), иначе новая
     запись только с именем. Координаты и форма не меняются."""
-    path = bridges_json_path()
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = [e for e in json.load(fh) if isinstance(e, dict)]
-    except (OSError, ValueError):
-        data = []
-    for e in data:
+    rows = [dict(e) for e in CATALOG]
+    for e in rows:
         if e.get("bridge_id") == bridge_id:
+            if e["name"] in _FILE_OF:                               # новое имя -- в тот же файл страны
+                _FILE_OF[name] = _FILE_OF[e["name"]]
             e["name"] = name
             break
     else:
-        data.append({"name": name, "bridge_id": bridge_id, "lat": lat, "lon": lon})
-    tmp = path + ".part"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
-    return path
+        rows.append({"name": name, "bridge_id": bridge_id, "lat": lat, "lon": lon,
+                     "source": f"ім'я -- користувач на «Карті» ({time.strftime('%Y-%m-%d')})"})
+    return _write_catalog(rows)
 
 
-NAME_NEAR_M = 150.0     # имя моста из bridges.json -- к мосту, чей центр ближе этого (если id не совпал)
+NAME_NEAR_M = 150.0     # имя моста из справочника -- к мосту, чей центр ближе этого (если id не совпал)
 
 
 def apply_names(objs):
-    """Имена из bridges.json (по bridge_id) -- поверх записей при чтении: переименование видно сразу."""
-    try:
-        with open(bridges_json_path(), encoding="utf-8") as fh:
-            ents = [e for e in json.load(fh) if isinstance(e, dict) and e.get("bridge_id") and e.get("name")]
-    except (OSError, ValueError):
-        ents = []
+    """Имена из справочника (по bridge_id) -- поверх записей при чтении: переименование видно сразу."""
+    ents = [e for e in CATALOG if e.get("bridge_id") and e.get("name")]
     names = {e["bridge_id"]: e["name"] for e in ents}
     for o in objs:
         if o.get("id") in names:
@@ -923,3 +1574,102 @@ def from_json(np, text: str):
             m["main"] = tuple(m["main"])
         return m
     return [dec(p) for p in d.get("pieces", [])], [dec(s) for s in d.get("structures", [])]
+
+
+try:                                                                 # bridges.json -> справочник (один раз)
+    _MIGRATED = migrate_personal()
+    if _MIGRATED:
+        print(_MIGRATED)
+except Exception as _exc:                                            # noqa: BLE001
+    print(f"[мости] перенесення bridges.json: {type(_exc).__name__}: {_exc}")
+
+
+# ---- машины на мостах (16.12.2026) ----
+VEH_ON_DECK_PAD_M = 1.0      # машина на настиле: от оси не дальше половины ширины + этот запас
+VEH_ON_DECK_DEG = 35.0       # и её курс вдоль моста (в любую сторону) с таким допуском; поперёк -- она под мостом
+
+
+RAIL_DECK_PAD_M = 2.0      # опора контактной сети стоит у края настила пути (CATENARY_MAST_OFFSET_M от оси) -- тоже «на мосту»
+
+
+def rail_deck_fn(np, pieces, pad_m: float = RAIL_DECK_PAD_M):
+    """Функция (широты, долготы) -> верх настила моста с путями (AMSL) у этих точек, NaN -- не на таком мосту (18.12.2026).
+    По ней ставится контактная сеть пути по мосту -- на настил, как его рисует камера. Ближайший к оси кусок «rail»."""
+    rails = []
+    for p in pieces or ():
+        if p.get("kind") != "rail" or len(p.get("lat", ())) < 2:
+            continue
+        la, lo = np.asarray(p["lat"], float), np.asarray(p["lon"], float)
+        rails.append((la, lo, np.asarray(p["deck"], float), 0.5 * float(p.get("width") or 0.0) + pad_m,
+                      float(la.min()), float(la.max()), float(lo.min()), float(lo.max())))
+
+    def fn(lat, lon):
+        lat, lon = np.atleast_1d(np.asarray(lat, float)), np.atleast_1d(np.asarray(lon, float))
+        out = np.full(lat.shape, np.nan)
+        best = np.full(lat.shape, np.inf)
+        if not rails or not len(lat):
+            return out
+        kx = 111320.0 * math.cos(math.radians(float(np.mean(lat))))
+        for la, lo, deck, half, s_, n_, w_, e_ in rails:
+            dla, dlo = half / 110540.0, half / kx
+            m = (lat >= s_ - dla) & (lat <= n_ + dla) & (lon >= w_ - dlo) & (lon <= e_ + dlo)
+            if not m.any():
+                continue
+            x = (lo[None, :] - lon[m][:, None]) * kx                 # точки -- в начале координат
+            y = (la[None, :] - lat[m][:, None]) * 110540.0
+            dx, dy = np.diff(x, axis=1), np.diff(y, axis=1)
+            L2 = dx * dx + dy * dy
+            t = np.clip(-(x[:, :-1] * dx + y[:, :-1] * dy) / np.where(L2 > 0, L2, 1.0), 0.0, 1.0)
+            d = np.hypot(x[:, :-1] + t * dx, y[:, :-1] + t * dy)
+            k = np.argmin(d, axis=1)
+            r = np.arange(len(k))
+            dist, tk = d[r, k], t[r, k]
+            z = deck[k] + tk * (deck[k + 1] - deck[k])
+            idx = np.nonzero(m)[0]
+            ok = (dist <= half) & (dist < best[idx])
+            out[idx[ok]], best[idx[ok]] = z[ok], dist[ok]
+        return out
+    return fn
+
+
+def vehicle_deck_at(np, pieces, lat: float, lon: float, heading_deg: float, rail: bool = False):
+    """Высота настила (AMSL, верх) под машиной в (lat, lon) с курсом heading_deg -- или None (машина не на мосту).
+    Дорожный кусок (не путь, не переход), машина у его оси (половина ширины + VEH_ON_DECK_PAD_M) и едет вдоль него.
+    rail -- вагон электрички: наоборот, только мосты с путями (18.12.2026).
+    Нескольким подходящим (развязка, парные настилы) -- ближайший к оси."""
+    best = None
+    kx = 111320.0 * math.cos(math.radians(lat))
+    for p in pieces or ():
+        if (p.get("kind") != "rail") if rail else (p.get("kind") in ("rail", "foot")):
+            continue
+        try:
+            la, lo, deck = p["lat"], p["lon"], p["deck"]
+            if len(la) < 2:
+                continue
+            bb = p.get("_veh_bb")                                    # границы -- для этих точек (копия куска с другими
+            if bb is None or bb[4] is not la or bb[5] is not lo:     # точками свои границы не унаследует)
+                bb = p["_veh_bb"] = (float(np.min(la)), float(np.max(la)), float(np.min(lo)), float(np.max(lo)), la, lo)
+            half = 0.5 * float(p.get("width") or 0.0) + VEH_ON_DECK_PAD_M
+            dla, dlo = half / 110540.0, half / kx
+            if lat < bb[0] - dla or lat > bb[1] + dla or lon < bb[2] - dlo or lon > bb[3] + dlo:
+                continue
+            x = (np.asarray(lo, float) - lon) * kx                   # машина -- в начале координат
+            y = (np.asarray(la, float) - lat) * 110540.0
+            dx, dy = np.diff(x), np.diff(y)
+            L2 = dx * dx + dy * dy
+            t = np.clip(-(x[:-1] * dx + y[:-1] * dy) / np.where(L2 > 0, L2, 1.0), 0.0, 1.0)
+            d = np.hypot(x[:-1] + t * dx, y[:-1] + t * dy)
+            k = int(np.argmin(d))
+            dist = float(d[k])
+            if dist > half or L2[k] <= 0:
+                continue
+            seg = math.degrees(math.atan2(float(dx[k]), float(dy[k])))
+            off = abs((heading_deg - seg + 90.0) % 180.0 - 90.0)     # вдоль куска в любую сторону
+            if off > VEH_ON_DECK_DEG:
+                continue
+            z = float(deck[k] + t[k] * (deck[k + 1] - deck[k]))
+            if best is None or dist < best[0]:
+                best = (dist, z)
+        except Exception:
+            continue
+    return None if best is None else best[1]
