@@ -10,6 +10,9 @@ the real aircraft leaves the ground. Everything runs offline from a USB stick on
 collected.
 
 > ⭐ If you find Mission Analyzer useful, consider **giving it a star** — it helps other ArduPilot users find the project.
+>
+> <img width="1920" height="1021" alt="Знімок екрана 2026-12-19 072225" src="https://github.com/user-attachments/assets/0414f755-190d-450d-82c5-d3a42bf45b5d" />
+
 
 ## What it does
 
