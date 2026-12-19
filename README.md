@@ -185,7 +185,7 @@ next to the `.exe`.
 
 **Windows will show a warning — this is normal, not a virus signal.** The app isn't signed with a commercial
 certificate, so on first launch you'll see **"Windows protected your PC"** (SmartScreen). Click **"More info"**, then
-**"Run anyway"**. The entire source is in this repository if you want to check it.
+**"Run anyway"**.
 
 ## Map data and offline use
 
@@ -221,29 +221,6 @@ public `terrain.ardupilot.org` mirror (the one Mission Planner uses) when it is 
 Put each model in its own folder inside `models3d` (`.glb` / `.gltf` / `.obj` with its materials). Scene objects
 (Configuration) and landmarks reference a model by its folder name. Models are simplified automatically to keep the
 camera fast.
-
-## Project structure
-
-| Files | Responsibility |
-|---|---|
-| `main.py`, `app.py` | Entry point and splash screen; main window, navigation, language switching |
-| `mission_page.py`, `mission_editor.py` | **Mission** page: waypoint table, `.waypoints` load/save, route map, editing |
-| `analysis_page.py`, `analyzer.py` | **Analysis** page and core analysis logic, PDF report |
-| `optimization_page.py`, `route_optimizer.py`, `populated_areas.py` | **Optimization**: detours around populated areas |
-| `simulation_page.py`, `sim_*.py` | **Simulation** page: SITL, MAVLink, control, HUD, maps, impacts, fly-by |
-| `nose_camera*.py`, `gl_camera.py` | Nose camera on the CPU (`nose_camera*`) and on the GPU (`gl_camera`), HUD window |
-| `hud_*.py` | HUD rendering, telemetry, limits and settings |
-| `scene_*.py`, `uav_panel.py` | 3D scene objects and the aircraft model |
-| `obstacles.py`, `terrain_impact.py` | OSM obstacles, forest canopy (ETH), buildings and landmarks (Overture); collision checks |
-| `map_page.py` | **Map** page: data coverage map, download for mission or region |
-| `config_page.py`, `sim_config_page.py`, `aircraft_profiles.py` | **Configuration**: analysis parameters, paths, HUD, aircraft profiles |
-| `ardupilot_link.py`, `sd_file_manager.py`, `board_ids.py` | Live MAVLink connection, SD-card file manager (MAVFTP) |
-| `joystick_input.py`, `video_export.py`, `alert_sound.py`, `limit_sound.py` | Joystick, MP4 export, sounds |
-| `srtm.py`, `geo.py`, `online_tiles.py`, `map_view.py` | Terrain, geometry, map tiles and their cache |
-| `i18n*.py`, `theme.py`, `icons.py`, `settings.py`, `meta.py`, `updater.py` | Localization, theme, settings, version and changelog, update check |
-| `main.spec`, `BUILD.md` | Windows `.exe` build (PyInstaller) |
-
-`settings.json` is created by the program on first launch and is not part of the repository.
 
 ## Localization
 
