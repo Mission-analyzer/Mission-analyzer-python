@@ -1,6 +1,6 @@
 # Mission Analyzer
 
-> **README revision 2026-12-19** · latest published release: **Mission Analyzer 1.1.7** — see
+> **README revision 2026-12-28** · latest published release: **Mission Analyzer 1.1.7** — see
 > [Releases](https://github.com/Mission-analyzer/Mission-analyzer-python/releases)
 
 A Windows desktop application for preparing ArduPilot / Mission Planner fixed-wing missions (`.waypoints`, QGC WPL 110):
@@ -105,8 +105,11 @@ are never overwritten by a map data refresh.
 
 ## Articles
 
-Notes on how the program works and why it is built this way: problems we ran into and how we solved them. They are
-published in [Discussions](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions); questions and your own approaches are welcome in the comments.
+**All articles: [mission-analyzer.github.io](https://mission-analyzer.github.io/)**
+
+Notes on how the program works and why it is built this way: problems we ran into and how we solved them. New articles
+are published on the site; questions and your own approaches are welcome in
+[Discussions](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions).
 
 **Getting started**
 - [Welcome — Mission Analyzer for ArduPilot / Mission Planner (.waypoints)](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/1)
@@ -124,16 +127,20 @@ published in [Discussions](https://github.com/Mission-analyzer/Mission-analyzer-
 
 **Simulation (ArduPlane SITL)**
 - [XX-1 aircraft model in ArduPlane SITL](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/10)
-- [How to simulate a pyro-cartridge launch of a UAV in ArduPlane SITL (XX-1 example)](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/11)
+- [How to simulate a pyro-cartridge launch of a UAV in ArduPlane SITL (XX-1 example)](https://mission-analyzer.github.io/posts/pyro-cartridge-launch-ardupilot-sitl.html)
 - [Low-altitude UAV flight: simulation and map-based orientation](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/14)
 - [Mission Analyzer 1.1.2: ArduPlane SITL simulator in action (video, no voice-over)](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/17)
 - [Which 3D formats Mission Analyzer reads, and why](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/18)
 - [How the Mission Analyzer simulator works: architecture, pros and cons, comparison with other simulators](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/19)
 - [Moving 3D vehicles in Mission Analyzer](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/21)
 - [Mission Analyzer among free UAV simulators: where it stands and what makes it different](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/22)
-- [Heewing T2 Cruza in ArduPilot SITL: a model fitted to real flights](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/23)
+- [Heewing T2 Cruza in ArduPilot SITL: a model fitted to real flights](https://mission-analyzer.github.io/posts/heewing-t2-cruza-ardupilot-sitl.html)
+- [Hand launch of a plane in ArduPilot SITL: a Lua script](https://mission-analyzer.github.io/posts/hand-launch-ardupilot-sitl-lua.html)
+- [Night flight in the simulator: the Moon, street lights and windows](https://mission-analyzer.github.io/posts/night-flight-uav-simulator-moon.html)
+- [The simulator log: the developer's main tool](https://mission-analyzer.github.io/posts/simulator-log.html)
 
 **Map data and terrain for the simulator camera**
+- [How to prepare your own area for the simulator: map and 3D landmarks](https://mission-analyzer.github.io/posts/prepare-your-area-map-3d.html)
 - [How Mission Analyzer loads linear landmarks for the simulator: from Overpass to Overture](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/12)
 - [Linear landmarks on SRTM terrain: roads, railways, bridges, water and airfields without waves and steps](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/13)
 - [Drawing city landmarks in 3D with AI: from a stack of cylinders to the Great Lavra Bell Tower](https://github.com/Mission-analyzer/Mission-analyzer-python/discussions/15)
